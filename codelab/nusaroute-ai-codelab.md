@@ -107,7 +107,7 @@ Mengapa studi kasus ini relevan dan aplikatif untuk dipraktikkan?
 2. **Mitigasi Masalah Operasional Kurir**:
    - **Keselamatan Pengemudi**: Kurir tidak perlu mengetik teks di jalan raya. Cukup kirim **Voice Note langsung ke Gemini** untuk pelaporan rintangan.
    - **Pencegahan Fraud (Penyelesaian Fiktif)**: Tombol konfirmasi pengiriman dikunci otomatis jika kurir belum berada dalam **radius fisik 200 meter (Geofencing Haversine)** dari alamat tujuan.
-   - **Efisiensi Bahan Bakar**: Algoritma **Nearest-Neighbor TSP Solver** mengurutkan pengantaran sehingga menghemat ~19% jarak tempuh bolak-balik kurir.
+   - **Efisiensi Bahan Bakar**: Algoritma **Nearest-Neighbor TSP Solver** mengurutkan pengantaran sehingga menghemat hingga **48%** jarak tempuh bolak-balik kurir (`115,55 km` → `60,66 km` pada 15 titik Bali).
 
 ---
 
@@ -373,7 +373,7 @@ Setiap langkah konfigurasi infrastruktur di bawah ini menyediakan dua cara: **Me
 
 * **Opsi Web Console (GUI):**
   1. Buka [IAM & Admin → Service Accounts](https://console.cloud.google.com/iam-admin/serviceaccounts) → klik **+ Create service account**.
-  2. Isi nama `nusaroute-backend-sa` → berikan role **Cloud Datastore User** → klik **Done**.
+  2. Isi nama `nusaroute-backend-sa` → berikan role **Cloud Datastore User** **dan** **Firebase Auth Viewer** → klik **Done**.
   3. Klik akun tersebut → tab **Keys** → **Add Key** → **Create new key** → pilih **JSON** → **Create**.
 
 ![Halaman IAM & Admin Service Accounts di GCP Console](img/gcp-service-accounts.png)
@@ -486,7 +486,7 @@ NusaRoute AI menyediakan **2 opsi login** — **Username/Email + Password** (ber
      ```
   2. Deploy konfigurasi provider Authentication ke Firebase via CLI, lalu daftarkan email Google petugas ke koleksi Firestore `users` memakai **`npm run user:add`**:
      ```bash
-     # 1. Aktifkan Google Sign-In di Firebase Auth via CLI
+     # 1. Aktifkan Google Sign-In di Firebase Auth via CLI (setelah blok "auth" ditambahkan ke firebase.json)
      npx firebase-tools deploy --only auth --project <PROJECT_ID>
 
      # 2. Daftarkan email Google sebagai Dispatcher (Google-only, tanpa password lokal)
@@ -499,14 +499,14 @@ NusaRoute AI menyediakan **2 opsi login** — **Username/Email + Password** (ber
 * **Opsi Web Console (GUI):**
   1. Buka [Firebase Console → Authentication → Sign-in method](https://console.firebase.google.com/project/_/authentication/providers) → klik **Add new provider** → pilih **Google** → aktifkan (*Enable*), isi *Support email*, lalu klik **Save**.
   2. Pada tab **Settings → Authorized domains**, pastikan `localhost` (dan domain produksi `*.web.app` / custom domain Anda) sudah terdaftar agar popup Login Google berjalan tanpa error `auth/unauthorized-domain`.
-  3. Tambahkan email petugas ke koleksi `users` melalui endpoint admin `POST /api/users` (tanpa perlu redeploy — dilindungi Bearer JWT Dispatcher / `x-api-key`) atau via `npm run user:add`:
+  3. Tambahkan email petugas ke koleksi `users` melalui `npm run user:add` (direkomendasikan) atau endpoint admin `POST /api/users` saat server sudah berjalan (`http://localhost:3000/api/users` untuk lokal, atau `https://<URL_BACKEND>/api/users` setelah Langkah 9 deploy Cloud Run — dilindungi Bearer JWT Dispatcher / `x-api-key`):
      * **Windows PowerShell:**
        ```powershell
-       Invoke-RestMethod -Method Post -Uri "https://<URL_BACKEND>/api/users" -Headers @{ "x-api-key" = "<API_KEY>" } -ContentType "application/json" -Body '{"email":"kurir.baru@gmail.com","name":"Nama Kurir","role":"courier","region":"Bali"}'
+       Invoke-RestMethod -Method Post -Uri "http://localhost:3000/api/users" -Headers @{ "x-api-key" = "<API_KEY>" } -ContentType "application/json" -Body '{"email":"kurir.baru@gmail.com","name":"Nama Kurir","role":"courier","region":"Bali"}'
        ```
      * **macOS / Linux / Git Bash:**
        ```bash
-       curl -X POST https://<URL_BACKEND>/api/users -H "Content-Type: application/json" -H "x-api-key: <API_KEY>" -d '{"email":"kurir.baru@gmail.com","name":"Nama Kurir","role":"courier","region":"Bali"}'
+       curl -X POST http://localhost:3000/api/users -H "Content-Type: application/json" -H "x-api-key: <API_KEY>" -d '{"email":"kurir.baru@gmail.com","name":"Nama Kurir","role":"courier","region":"Bali"}'
        ```
      *(Opsional: variabel `DISPATCHER_EMAILS=admin1@gmail.com,admin2@gmail.com` memastikan email terdaftar tertentu selalu mendapat role `dispatcher` saat login Google.)*
 
@@ -1210,6 +1210,10 @@ Deployment backend Cloud Run berbasis source code (`--source .`) memanfaatkan Cl
   gcloud run deploy nusaroute-api --source . --region asia-southeast2 --allow-unauthenticated --port 8080 --memory 1Gi --cpu 1 --min-instances 0 --max-instances 3 --set-env-vars "NODE_ENV=production,USE_MOCK_AI=false,GEMINI_MODEL=gemini-3.8-flash,ENABLE_AUTO_SEED=false,ENABLE_AGENT_LOOP=false,GOOGLE_AUTO_REGISTER=false"
   ```
 
+<aside class="warning">
+<p><strong>Wajib Lengkapi Secret Sebelum Traffic Masuk:</strong> Karena <code>NODE_ENV=production</code>, server akan <strong>gagal startup (fail-fast)</strong> jika <code>JWT_SECRET</code> (≥24 karakter) dan <code>API_KEY</code> belum diset (serta <code>GEMINI_API_KEY</code> &amp; <code>FIREBASE_*</code> untuk mode live). Tambahkan segera lewat <strong>Cloud Run → Variables &amp; Secrets</strong> (<em>Edit &amp; Deploy New Revision</em>) atau sertakan langsung via <code>--env-vars-file</code> / Secret Manager saat menjalankan perintah di atas.</p>
+</aside>
+
 <aside class="tip">
 <p><strong>Rasional Penentuan Spesifikasi Kontainer (Container Sizing Guide):</strong></p>
 <ul>
@@ -1223,7 +1227,7 @@ Deployment backend Cloud Run berbasis source code (`--source .`) memanfaatkan Cl
 * **Opsi Web Console (GUI):**
   1. Buka [Google Cloud Console → Cloud Run](https://console.cloud.google.com/run), klik **+ Deploy container** (atau **Create service** / **Connect repo** untuk deploy langsung dari repositori GitHub).
   2. Atur **Service name** ke `nusaroute-api`, **Region** ke `asia-southeast2 (Jakarta)`, dan aktifkan opsi **Allow unauthenticated invocations**.
-  3. Pada bagian **Container, Networking, Security**, set **Container port** ke `8080`, **CPU allocation** ke *CPU is always allocated* (setara opsi `--no-cpu-throttling`), dan **Maximum instances** ke `3`.
+  3. Pada bagian **Container, Networking, Security**, set **Container port** ke `8080`, **CPU allocation** ke *CPU is only allocated during request processing* (hemat biaya untuk mode `ENABLE_AGENT_LOOP=false` + Cloud Scheduler; pilih *always allocated* hanya jika `ENABLE_AGENT_LOOP=true`), dan **Maximum instances** ke `3`.
   4. Tambahkan variabel lingkungan pada tab **Variables & Secrets** (atau impor dari Secret Manager) → klik **Create**.
 
 ![Halaman Services Cloud Run di Google Cloud Console](img/gcp-cloud-run.png)
@@ -1265,7 +1269,7 @@ Pada arsitektur produksi Cloud Run multi-instance, perulangan internal latar bel
   gcloud services enable cloudscheduler.googleapis.com
 
   # Daftarkan job scheduler pemanggil agen otonom
-  gcloud scheduler jobs create http nusaroute-agent-tick --location=asia-southeast2 --schedule="*/3 * * * *" --uri="https://<CLOUD_RUN_URL>/api/agent/tick" --http-method=POST --headers="X-API-Key=<API_KEY_PRODUKSI>"
+  gcloud scheduler jobs create http nusaroute-agent-tick --location=asia-southeast2 --schedule="*/3 * * * *" --time-zone="Asia/Makassar" --uri="https://<CLOUD_RUN_URL>/api/agent/tick" --http-method=POST --headers="X-API-Key=<API_KEY_PRODUKSI>"
   ```
 
 * **Opsi Web Console (GUI):**
@@ -1279,11 +1283,13 @@ Pada arsitektur produksi Cloud Run multi-instance, perulangan internal latar bel
 
 #### 4. Deploy Frontend ke Firebase Hosting
 
-1. Perbarui `frontend/.env.local` (atau `frontend/.env`):
+1. Perbarui `frontend/.env.local` (atau `frontend/.env`) untuk build produksi:
    ```env
-   VITE_BACKEND_URL=https://nusaroute-api-xxx.asia-southeast2.run.app
+   # Kosongkan agar produksi memakai same-origin /api/** lewat rewrite firebase.json (bebas CORS preflight!)
+   VITE_BACKEND_URL=
    VITE_GOOGLE_MAPS_API_KEY=AIzaSy...
    ```
+   *(Isi `VITE_BACKEND_URL=https://nusaroute-api-xxx.asia-southeast2.run.app` hanya jika sengaja ingin memanggil Cloud Run langsung lintas origin.)*
 2. Berkas `firebase.json` di **root repositori** telah mengonfigurasi arsitektur **Serverless Reverse Proxy**:
    ```json
    "rewrites": [
@@ -1427,7 +1433,7 @@ NusaRoute AI mengekspos endpoint telemetri real-time yang dapat diakses publik t
       "formatted": "1h 0m 0s"
     },
     "system": {
-      "nodeVersion": "v25.6.0",
+      "nodeVersion": "v22.x",
       "platform": "linux",
       "memory": {
         "rssMb": 83.39,
@@ -1482,7 +1488,7 @@ Anda telah menyelesaikan seluruh tahapan workshop NusaRoute AI.
 - **Aplikasi Web Progresif (PWA)**: Menyediakan antarmuka kurir yang ringan dan responsif untuk memantau rute aktif serta melaporkan insiden lapangan secara instan.
 - **Penyimpanan Data Real-Time Firestore**: Mengelola data paket, kurir, zona kemacetan, dan log keputusan agen secara aman di Google Cloud Firestore.
 - **Standar Keamanan Aplikasi Modern**: Menerapkan autentikasi ganda (Google Sign-In terverifikasi & sandi scrypt), otorisasi berbasis peran (Role-Based Access Control), serta perlindungan token JWT.
-- **Optimasi Algoritma Pengiriman**: Menghemat jarak dan waktu tempuh hingga 19% menggunakan pendekatan *Nearest Neighbor* dan pengelompokan alamat (*clustering*).
+- **Optimasi Algoritma Pengiriman**: Menghemat jarak tempuh hingga **48%** (`115,55 km` → `60,66 km` pada 15 titik Bali) menggunakan pendekatan *Nearest Neighbor* dan pengelompokan alamat (*clustering*).
 - **Penyebaran Skala Produksi (Deployment)**: Menjalankan backend serverless di Google Cloud Run dan frontend di Firebase Hosting dengan biaya efisien dan skalabilitas tinggi.
 
 ### Production Readiness Checklist: Menuju Skala Jutaan Pengguna
